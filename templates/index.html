@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>El Impostor</title>
+<script src="/static/socket.io.min.js"></script>
+<script>window.io || document.write('<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"><\/script>')</script>
+<style>
+  :root { --ok:#3ddc97; --civil:#2bb8ff; --imp:#ff5d5d; --bg:#0a0d14; --panel:#131a26; --borde:#243044; --tenue:#9aa7b8; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100dvh; background:var(--bg); color:#e8edf5; font-family: Bahnschrift, "Segoe UI", system-ui, sans-serif; display:flex; justify-content:center; padding:10px; }
+  #app { width:100%; max-width:640px; display:flex; flex-direction:column; gap:12px; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  header b { font-size:22px; } #yo { color:var(--tenue); font-size:14px; flex:1; text-align:right; }
+  h2 { margin:0 0 4px; font-size:19px; }
+  section { display:flex; flex-direction:column; gap:10px; }
+  .tarjeta { background:var(--panel); border:1px solid var(--borde); border-radius:14px; padding:12px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { background:#1b2535; border-radius:20px; padding:5px 11px; font-size:14px; border:1px solid transparent; }
+  .chip.ok { border-color:var(--ok); } .chip.off { opacity:.45; } .chip.turno { background:var(--ok); color:#06210f; font-weight:700; }
+  .fila { display:flex; gap:8px; }
+  input[type=text] { flex:1; min-width:0; font:inherit; font-size:17px; padding:11px 12px; border-radius:10px; border:1px solid var(--borde); background:#0c121b; color:#fff; }
+  button { font:inherit; font-weight:700; border:0; border-radius:10px; cursor:pointer; background:#1f2a3b; color:#e8edf5; padding:11px 14px; touch-action:manipulation; }
+  button:hover:not(:disabled) { background:#2b3a52; } button:disabled { opacity:.4; cursor:not-allowed; }
+  button.grande { padding:16px; font-size:19px; background:var(--ok); color:#06210f; } button.grande.on { background:#1f2a3b; color:var(--ok); border:2px solid var(--ok); }
+  button.chico { padding:7px 12px; font-size:14px; }
+  button.cand { text-align:left; font-size:17px; border:2px solid transparent; } button.cand.sel { border-color:var(--imp); background:#3a1f26; }
+  .rol { font-size:13px; letter-spacing:.08em; font-weight:700; } .rol.civil { color:var(--civil); } .rol.imp { color:var(--imp); }
+  .palabra { font-size:30px; font-weight:800; margin:2px 0; } .cat { color:var(--tenue); font-size:15px; }
+  #secreto { cursor:pointer; } #secreto.imp { border-color:var(--imp); } #secreto.civil { border-color:var(--civil); }
+  #barra-turno { display:flex; justify-content:space-between; align-items:center; font-size:17px; gap:8px; }
+  #reloj { font-size:26px; font-weight:800; font-variant-numeric:tabular-nums; color:var(--ok); min-width:2.2em; text-align:right; }
+  #chat { background:var(--panel); border:1px solid var(--borde); border-radius:14px; padding:8px; height:260px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; }
+  .msg { background:#1b2535; border-radius:10px; padding:7px 10px; font-size:16px; word-break:break-word; } .msg.yo { background:#16384a; } .msg.omitida { opacity:.5; font-style:italic; }
+  .msg small { color:var(--tenue); display:block; font-size:12px; }
+  #aviso { min-height:1.3em; text-align:center; color:#ffd23f; font-size:15px; }
+  .banner { font-size:24px; font-weight:800; text-align:center; } .banner.civiles { color:var(--civil); } .banner.impostores { color:var(--imp); }
+  table { width:100%; border-collapse:collapse; font-size:16px; } td { padding:5px 4px; border-bottom:1px solid var(--borde); } td.der { text-align:right; font-variant-numeric:tabular-nums; }
+  .gana { color:var(--ok); font-weight:700; } .tenue { color:var(--tenue); font-size:14px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header><b>El Impostor</b><span id="yo"></span><button class="chico" id="btn-salir">Salir</button></header>
+  <div id="aviso"></div>
+
+  <section id="s-sala">
+    <div class="tarjeta">
+      <h2>Sala de espera</h2>
+      <div id="sala-info" class="tenue"></div>
+    </div>
+    <div id="lista-sala" class="chips"></div>
+    <div class="fila" id="mi-nombre" hidden>
+      <input type="text" id="nombre" maxlength="16" placeholder="Tu nombre" autocomplete="off">
+      <button id="btn-nombre">Guardar</button><button id="btn-azar">Otro al azar</button>
+    </div>
+    <button class="grande" id="btn-listo" hidden>¡Estoy listo!</button>
+    <button class="grande" id="btn-unirme" hidden>Unirme a la partida</button>
+    <div id="sala-mirando" class="tenue" hidden>Estás mirando. Cuando termine la partida podés unirte a la próxima.</div>
+  </section>
+
+  <section id="s-juego" hidden>
+    <div id="secreto" class="tarjeta" hidden></div>
+    <div id="barra-turno"><span id="turno-txt"></span><span id="reloj"></span></div>
+    <div id="orden" class="chips"></div>
+    <div id="chat"></div>
+    <div class="fila" id="fila-pista" hidden>
+      <input type="text" id="pista" maxlength="40" placeholder="Tu pista (corta)" autocomplete="off">
+      <button id="btn-pista">Enviar</button>
+    </div>
+    <div id="s-voto" class="tarjeta" hidden>
+      <h2>¿Quién es el impostor?</h2>
+      <div id="voto-info" class="tenue"></div>
+      <div id="cands" style="display:flex; flex-direction:column; gap:6px; margin:8px 0"></div>
+      <button class="grande" id="btn-votar" disabled>Confirmar voto</button>
+    </div>
+    <div id="s-ultima" class="tarjeta" hidden>
+      <h2>Última chance</h2>
+      <div id="ultima-info"></div>
+      <div class="fila" id="fila-adivinar" style="margin-top:8px" hidden>
+        <input type="text" id="adivinar" maxlength="60" placeholder="¿Cuál era la palabra?" autocomplete="off">
+        <button id="btn-adivinar">Adivinar</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="s-resultado" hidden>
+    <div class="tarjeta" id="res-cuerpo"></div>
+    <button class="grande" id="btn-revancha" hidden>Revancha</button>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---------- Identidad: el navegador guarda un "token" para volver a su lugar si se corta la conexión ----------
+let token = "";
+try { token = localStorage.getItem("impostor_token") || ""; } catch (e) {}
+if (!token) {
+  token = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  try { localStorage.setItem("impostor_token", token); } catch (e) {}
+}
+const socket = io({ query: { token }, transports: ["polling"] });
+
+let V = null, limiteMs = 0, chatPintado = 0, oculto = false, sel = [], faseVista = "", prevMiTurno = false, enviando = false;
+const cache = {};
+function txt(id, v) { if (cache["t" + id] !== v) { cache["t" + id] = v; $(id).textContent = v; } }
+function html(id, v) { if (cache["h" + id] !== v) { cache["h" + id] = v; $(id).innerHTML = v; } }
+function ver(id, v) { v = !!v; if (cache["v" + id] !== v) { cache["v" + id] = v; $(id).hidden = !v; } }
+function dis(id, v) { v = !!v; if (cache["d" + id] !== v) { cache["d" + id] = v; $(id).disabled = v; } }
+
+// ---------- Sonido corto para avisar tu turno ----------
+let audio = null;
+try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+const despertar = () => { if (audio && audio.state === "suspended") audio.resume(); };
+["click", "keydown", "touchstart"].forEach((ev) => document.addEventListener(ev, despertar));
+function tono(f, dur, delay = 0) {
+  if (!audio || audio.state !== "running") return;
+  const t = audio.currentTime + delay, o = audio.createOscillator(), g = audio.createGain();
+  o.type = "sine"; o.frequency.setValueAtTime(f, t); g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t + dur);
+}
+function avisarTurno() { tono(660, 0.14); tono(880, 0.18, 0.15); if (navigator.vibrate) navigator.vibrate(150); }
+
+// ---------- Mensajes del servidor ----------
+socket.on("estado", (v) => {
+  V = v;
+  limiteMs = v.fin_en != null ? performance.now() + v.fin_en * 1000 : 0;
+  enviando = false;
+  render();
+});
+let tAviso = null;
+socket.on("aviso", (d) => { txt("aviso", d.msg); clearTimeout(tAviso); tAviso = setTimeout(() => txt("aviso", ""), 3500); enviando = false; });
+socket.on("disconnect", () => txt("aviso", "Sin conexión… reconectando"));
+socket.on("connect", () => txt("aviso", ""));
+
+// ---------- Acciones ----------
+$("btn-listo").onclick = () => socket.emit("listo");
+$("btn-unirme").onclick = () => socket.emit("unirme");
+$("btn-azar").onclick = () => socket.emit("azar");
+$("btn-nombre").onclick = () => socket.emit("nombre", { nombre: $("nombre").value });
+$("nombre").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-nombre").onclick(); });
+function enviarPista() {
+  const t = $("pista").value.trim();
+  if (!t || enviando) return;
+  enviando = true; dis("btn-pista", true);
+  socket.emit("pista", { texto: t }); $("pista").value = "";
+}
+$("btn-pista").onclick = enviarPista;
+$("pista").addEventListener("keydown", (e) => { if (e.key === "Enter") enviarPista(); });
+$("btn-votar").onclick = () => { socket.emit("votar", { sospechosos: sel }); dis("btn-votar", true); };
+function adivinar() { const t = $("adivinar").value.trim(); if (t) { socket.emit("adivinar", { texto: t }); $("adivinar").value = ""; } }
+$("btn-adivinar").onclick = adivinar;
+$("adivinar").addEventListener("keydown", (e) => { if (e.key === "Enter") adivinar(); });
+$("btn-revancha").onclick = () => socket.emit("revancha");
+$("secreto").onclick = () => { oculto = !oculto; renderSecreto(); };
+$("cands").addEventListener("click", (e) => {
+  const id = e.target && e.target.dataset ? +e.target.dataset.id : 0;
+  if (!id || !V || V.yo_voto) return;
+  sel = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id].slice(-V.k);  // si se pasa del cupo, sale el más viejo
+  renderVoto();
+});
+$("btn-salir").onclick = () => {
+  socket.emit("salir"); socket.disconnect();
+  try { localStorage.removeItem("impostor_token"); } catch (e) {}
+  txt("aviso", "Saliste. Recargá la página para volver a entrar.");
+  ["s-sala", "s-juego", "s-resultado"].forEach((id) => ver(id, false));
+};
+
+// ---------- Dibujo de la pantalla ----------
+const nombreDe = (id) => { const j = V.jugadores.find((x) => x.id === id); return j ? j.nombre : "?"; };
+const lista = (ids) => ids.map((i) => esc(nombreDe(i))).join(" y ");
+
+function render() {
+  if (!V) return;
+  const f = V.fase, yoJ = V.jugadores.find((j) => j.id === V.yo) || null;
+  txt("yo", yoJ ? `${yoJ.nombre} · ★ ${yoJ.estrellas}` : "Mirando la partida");
+  ver("s-sala", f === "sala");
+  ver("s-juego", f !== "sala");
+  ver("s-resultado", f === "resultado");
+  if (f !== faseVista) { if (faseVista === "votacion") sel = []; if (f === "revelar") { oculto = false; chatPintado = 0; html("chat", ""); } faseVista = f; }
+  if (f === "sala") renderSala(yoJ); else { renderJuego(yoJ, f); if (f === "resultado") renderResultado(yoJ); }
+}
+
+function renderSala(yoJ) {
+  const n = V.jugadores.length, conectados = V.jugadores.filter((j) => j.conectado).length;
+  let info = `${n} jugador${n === 1 ? "" : "es"} · mínimo ${V.min} · máximo ${V.max}. Con ${V.impostores} impostor${V.impostores === 1 ? "" : "es"}.`;
+  if (conectados < V.min) info += ` Faltan ${V.min - conectados} para poder empezar.`;
+  else info += " Cuando todos toquen «Estoy listo», empieza.";
+  txt("sala-info", info);
+  html("lista-sala", V.jugadores.map((j) => `<span class="chip ${j.listo ? "ok" : ""} ${j.conectado ? "" : "off"}">${esc(j.nombre)}${j.id === V.yo ? " (vos)" : ""} ${j.listo ? "✓" : "…"} ★${j.estrellas}</span>`).join(""));
+  ver("mi-nombre", yoJ); ver("btn-listo", yoJ); ver("btn-unirme", !yoJ && n < V.max); ver("sala-mirando", !yoJ);
+  if (yoJ) {
+    if (document.activeElement !== $("nombre") && cache.nombreVal !== yoJ.nombre) { cache.nombreVal = yoJ.nombre; $("nombre").value = yoJ.nombre; }
+    txt("btn-listo", yoJ.listo ? "Listo (tocá para cancelar)" : "¡Estoy listo!");
+    const clase = "grande" + (yoJ.listo ? " on" : "");
+    if (cache.claseListo !== clase) { cache.claseListo = clase; $("btn-listo").className = clase; }
+  }
+}
+
+function renderSecreto() {
+  if (!V || !V.rol) { ver("secreto", false); return; }
+  ver("secreto", true);
+  let h;
+  if (oculto) h = `<div class="rol ${V.rol === "impostor" ? "imp" : "civil"}">ROL OCULTO</div><div class="cat">Tocá para volver a verlo</div>`;
+  else if (V.rol === "civil") h = `<div class="rol civil">TU PALABRA</div><div class="palabra">${esc(V.palabra)}</div><div class="cat">${V.categoria ? "Categoría: " + esc(V.categoria) : ""} · tocá para ocultar</div>`;
+  else h = `<div class="rol imp">SOS EL IMPOSTOR</div><div class="palabra">${V.categoria ? esc(V.categoria) : "¿?"}</div><div class="cat">${V.categoria ? "Esa es la categoría. " : ""}Disimulá y adiviná la palabra con las pistas.${V.companeros.length ? " Tu compañero: " + lista(V.companeros) : ""} · tocá para ocultar</div>`;
+  html("secreto", h);
+  const clase = "tarjeta " + (V.rol === "impostor" ? "imp" : "civil");
+  if (cache.claseSec !== clase) { cache.claseSec = clase; $("secreto").className = clase; }
+}
+
+function renderJuego(yoJ, f) {
+  renderSecreto();
+  const miTurno = f === "pistas" && V.turno === V.yo;
+  let t = "";
+  if (f === "revelar") t = "Mirá tu rol. Las pistas empiezan enseguida";
+  else if (f === "pistas") t = miTurno ? `¡Tu turno! (ronda ${V.ronda} de ${V.rondas})` : `Turno de ${nombreDe(V.turno)} · ronda ${V.ronda} de ${V.rondas}`;
+  else if (f === "votacion") t = "Hora de votar";
+  else if (f === "ultima") t = "El impostor tiene una última chance";
+  else t = "Fin de la partida";
+  txt("turno-txt", t);
+  html("orden", V.jugadores.filter((j) => j.casilla).map((j) => `<span class="chip ${f === "pistas" && j.id === V.turno ? "turno" : ""} ${j.conectado ? "" : "off"}">${j.casilla}. ${esc(j.nombre)}</span>`).join(""));
+  if (V.chat.length < chatPintado) { html("chat", ""); chatPintado = 0; }
+  if (V.chat.length > chatPintado) {
+    $("chat").insertAdjacentHTML("beforeend", V.chat.slice(chatPintado).map((m) =>
+      `<div class="msg ${m.id === V.yo ? "yo" : ""} ${m.omitida ? "omitida" : ""}"><small>${m.casilla}. ${esc(m.nombre)}</small>${esc(m.texto)}</div>`).join(""));
+    chatPintado = V.chat.length; cache.hchat = undefined;
+    $("chat").scrollTop = $("chat").scrollHeight;
+  }
+  ver("fila-pista", miTurno); dis("btn-pista", enviando);
+  if (miTurno && !prevMiTurno) { avisarTurno(); if ($("pista").focus) $("pista").focus(); }
+  prevMiTurno = miTurno;
+  ver("s-voto", f === "votacion" && yoJ); ver("s-ultima", f === "ultima");
+  if (f === "votacion" && yoJ) renderVoto();
+  if (f === "ultima") renderUltima();
+}
+
+function renderVoto() {
+  const votado = !!V.yo_voto;
+  txt("voto-info", votado ? `Voto enviado. Esperando a los demás (${V.votaron} de ${V.jugadores.length}).` : `Elegí ${V.k} sospechoso${V.k === 1 ? "" : "s"} (${sel.length} de ${V.k}). Votaron ${V.votaron} de ${V.jugadores.length}.`);
+  html("cands", V.jugadores.filter((j) => j.id !== V.yo).map((j) =>
+    `<button class="cand ${(votado ? V.yo_voto : sel).includes(j.id) ? "sel" : ""}" data-id="${j.id}" ${votado ? "disabled" : ""}>${esc(j.nombre)}</button>`).join(""));
+  dis("btn-votar", votado || sel.length !== V.k); ver("btn-votar", !votado);
+}
+
+function renderUltima() {
+  const soyImp = V.rol === "impostor", puede = soyImp && !V.yo_adivino;
+  let h = `Los más votados fueron <b>${lista(V.acusados)}</b>: ¡atraparon a los impostores! Si adivinan la palabra, igual ganan.`;
+  if (V.intentos.length) h += "<br>" + V.intentos.map((i) => `${esc(i.nombre)} probó: «${esc(i.texto)}»`).join("<br>");
+  if (soyImp && !puede) h += "<br>Ya hiciste tu intento. Esperando…";
+  html("ultima-info", h);
+  ver("fila-adivinar", puede);
+}
+
+function renderResultado(yoJ) {
+  const r = V.res; if (!r) return;
+  const por = { no_atrapados: "Los votos no alcanzaron a los impostores: se salvaron.", adivinaron: "El impostor atrapado adivinó la palabra.", atrapados: "Atraparon a los impostores y no adivinaron la palabra." }[r.por];
+  let h = `<div class="banner ${r.ganan}">${r.ganan === "civiles" ? "¡Ganaron los civiles!" : "¡Ganaron los impostores!"}</div><div class="tenue" style="text-align:center">${por}</div>`;
+  h += `<p>La palabra era <b>${esc(r.palabra)}</b>${r.categoria ? ` <span class="tenue">(${esc(r.categoria)})</span>` : ""}.<br>${r.impostores.length > 1 ? "Impostores" : "Impostor"}: <b>${lista(r.impostores)}</b></p>`;
+  h += "<div class='tenue'>" + V.jugadores.map((j) => `${esc(j.nombre)} votó a: ${(r.detalle[j.id] || []).length ? lista(r.detalle[j.id]) : "nadie"}`).join("<br>") + "</div>";
+  const orden = [...V.jugadores].sort((a, b) => b.estrellas - a.estrellas);
+  h += "<table>" + orden.map((j) => `<tr><td>${esc(j.nombre)}${r.impostores.includes(j.id) ? " <span class='tenue'>(impostor)</span>" : ""}</td><td class="der gana">${r.ganancia[j.id] ? "+" + r.ganancia[j.id] : ""}</td><td class="der">★ ${j.estrellas}</td></tr>`).join("") + "</table>";
+  html("res-cuerpo", h);
+  ver("btn-revancha", yoJ);
+}
+
+// Reloj de la fase: cuenta regresiva local (el servidor manda cuántos segundos quedan)
+setInterval(() => {
+  if (!limiteMs) { txt("reloj", ""); return; }
+  txt("reloj", String(Math.max(0, Math.ceil((limiteMs - performance.now()) / 1000))));
+}, 250);
+</script>
+</body>
+</html>
